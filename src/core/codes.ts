@@ -19,11 +19,13 @@ function normalize(format: string): string | null {
 }
 
 export async function findCode(image: Blob | ImageData): Promise<Code | null> {
+  const found: Code[] = [];
   for (const r of await readBarcodes(image, { tryHarder: true, maxNumberOfSymbols: 4 })) {
     const format = normalize(r.format);
-    if (r.isValid && r.text && format) return { text: r.text, format };
+    if (r.isValid && r.text && format) found.push({ text: r.text, format });
   }
-  return null;
+  // На картах магазинов номер обычно в линейном коде, а QR рядом ведёт на сайт или рекламу.
+  return found.find((c) => !isSquare(c.format)) ?? found[0] ?? null;
 }
 
 export async function drawCode(code: Code): Promise<string> {

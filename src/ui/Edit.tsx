@@ -1,21 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
-import { findCode, FORMATS, guessFormat } from '../core/codes';
+import { findCode, FORMATS, guessFormat, isSquare } from '../core/codes';
 import { makeThumb } from '../core/image';
 import { recognize, stopOcr } from '../core/ocr';
 import { parseBusinessCard } from '../core/parse';
 import { SIDES, TYPE_KEYS, TYPES, type Card, type Side } from '../core/types';
-import { saveCard, type ImageChanges } from '../core/vault';
+import { getImage, saveCard, type ImageChanges } from '../core/vault';
 import { setPicking } from './autolock';
 import { Crop } from './Crop';
 import { CodeImage, Header, Icon, message, useBlobUrl, useScan } from './parts';
 
 const SIDE_NAME: Record<Side, string> = { front: 'Лицевая сторона', back: 'Оборот' };
 
-function SideSlot(p: { side: Side; savedId?: string; change?: Blob | null; onFile: (f: File) => void; onRemove: () => void }) {
+function SideSlot(p: { side: Side; savedId?: string; change?: Blob | null; onFile: (f: File) => void; onRemove: () => void; ask?: boolean; onAsked?: () => void }) {
   const saved = useScan(p.change === undefined ? p.savedId : undefined);
   const url = useBlobUrl(p.change === undefined ? saved : p.change);
   const camera = useRef<HTMLInputElement>(null), gallery = useRef<HTMLInputElement>(null);
-  const pick = (input: HTMLInputElement | null) => { setPicking(true); input?.click(); };
+  const pick = (input: HTMLInputElement | null) => { p.onAsked?.(); setPicking(true); input?.click(); };
   useEffect(() => {
     const end = () => setPicking(false);
     const inputs = [camera.current, gallery.current];
@@ -36,6 +36,17 @@ function SideSlot(p: { side: Side; savedId?: string; change?: Blob | null; onFil
         {url && <button type="button" className="danger" onClick={p.onRemove}>Убрать</button>}
       </div>
       {input(camera, true)}{input(gallery, false)}
+      {p.ask && (
+        <div className="overlay sheet" role="dialog" aria-label="Оборот карты">
+          <div>
+            <h2>Теперь оборот</h2>
+            <p>На обороте скидочных карт обычно штрихкод или номер.</p>
+            <button type="button" className="primary" onClick={() => pick(camera.current)}>Снять оборот</button>
+            <button type="button" onClick={() => pick(gallery.current)}>Выбрать из галереи</button>
+            <button type="button" className="plain" onClick={p.onAsked}>Оборот не нужен</button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -44,12 +55,14 @@ export function Edit({ initial, isNew, onSaved, onCancel }: { initial: Card; isN
   const [card, setCard] = useState(initial);
   const [changes, setChanges] = useState<ImageChanges>({});
   const [crop, setCrop] = useState<{ side: Side; file: Blob } | null>(null);
+  const [askBack, setAskBack] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [reading, setReading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const live = useRef(true);
+  const autoCode = useRef(''); // код, найденный на скане, а не введённый вручную
   const type = useRef(card.type);
   type.current = card.type;
   useEffect(() => { live.current = true; return () => { live.current = false; stopOcr(); }; }, []);
@@ -84,14 +97,20 @@ export function Edit({ initial, isNew, onSaved, onCancel }: { initial: Card; isN
     setCrop(null);
     setDirty(true);
     setChanges((c) => ({ ...c, [side]: scan }));
+    if (type.current === 'loyalty' && side === 'front' && !changes.back && (changes.back === null || !card.images.back)) setAskBack(true);
     setStatus('Ищу штрихкод…');
     const code = await findCode(scan).then((c) => c ?? findCode(original)).catch(() => null);
     if (!live.current) return;
     if (code) {
-      setCard((c) => ({
-        ...c, code: c.code ?? code,
-        fields: c.type === 'loyalty' && !c.fields.number && code.text.length <= 40 ? { ...c.fields, number: code.text } : c.fields,
-      }));
+      const previous = autoCode.current;
+      setCard((c) => {
+        // Штрихкод с другой стороны важнее найденного раньше QR, но введённое вручную не трогаем.
+        const better = !!c.code && c.code.text === previous && isSquare(c.code.format) && !isSquare(code.format);
+        if (c.code && !better) return c;
+        const number = c.type === 'loyalty' && code.text.length <= 40 && (!c.fields.number || c.fields.number === previous);
+        return { ...c, code, fields: number ? { ...c.fields, number: code.text } : c.fields };
+      });
+      if (!previous || !isSquare(code.format)) autoCode.current = code.text;
     }
     setStatus(code ? `Найден код ${FORMATS[code.format]}` : '');
     if (type.current === 'business' && side === 'front') await readText(scan);
@@ -102,8 +121,10 @@ export function Edit({ initial, isNew, onSaved, onCancel }: { initial: Card; isN
     setError('');
     try {
       const next = { ...card, title: card.title.trim() || card.fields.company?.trim() || TYPES[card.type].one };
-      if (changes.front) next.thumb = await makeThumb(changes.front);
-      else if (changes.front === null) delete next.thumb;
+      // Картинка в списке — лицевая сторона, а если её нет, то оборот.
+      const kept = (s: Side) => (changes[s] === undefined && card.images[s] ? getImage(card.images[s]) : changes[s]);
+      const cover = (await kept('front')) ?? (await kept('back'));
+      if (cover) next.thumb = await makeThumb(cover); else delete next.thumb;
       if (next.code && !next.code.text.trim()) delete next.code;
       onSaved(await saveCard(next, changes));
     } catch (e) {
@@ -125,6 +146,7 @@ export function Edit({ initial, isNew, onSaved, onCancel }: { initial: Card; isN
         <div className="slots">
           {SIDES.map((s) => (
             <SideSlot key={s} side={s} savedId={card.images[s]} change={changes[s]} onFile={(file) => { setError(''); setCrop({ side: s, file }); }}
+              ask={s === 'back' && askBack} onAsked={() => setAskBack(false)}
               onRemove={() => { setDirty(true); setChanges((c) => ({ ...c, [s]: null })); }} />
           ))}
         </div>

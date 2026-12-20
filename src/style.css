@@ -81,10 +81,11 @@ fieldset { border: 1px solid var(--line); border-radius: 14px; padding: 12px; di
 .text small { color: var(--muted); font-size: 15px; }
 .text small.bad { color: var(--bad); }
 
-.slots { display: grid; gap: 16px; }
-.slot { display: grid; gap: 8px; }
-.slot img { width: 100%; max-height: 300px; object-fit: contain; border-radius: 12px; background: var(--soft); }
-.empty { aspect-ratio: 86 / 40; border: 2px dashed var(--line); border-radius: 12px; display: grid; place-items: center; color: var(--muted); }
+.slots { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.slot { display: grid; gap: 8px; align-content: start; min-width: 0; }
+.slot .row { flex-direction: column; }
+.slot img { width: 100%; aspect-ratio: 86 / 54; object-fit: contain; border-radius: 12px; background: var(--soft); }
+.empty { aspect-ratio: 86 / 54; border: 2px dashed var(--line); border-radius: 12px; display: grid; place-items: center; color: var(--muted); }
 .row { display: flex; gap: 8px; }
 .row button { flex: 1; padding: 8px; }
 
@@ -103,6 +104,8 @@ a { color: var(--accent); }
 .settings dt { color: inherit; font-size: inherit; } .settings dd { color: var(--muted); }
 
 .overlay { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 12px); }
+.sheet { justify-content: flex-end; background: rgb(0 0 0 / .5); padding: 0; }
+.sheet > div { width: 100%; max-width: 620px; background: var(--bg); border-radius: 20px 20px 0 0; padding: 24px 16px calc(env(safe-area-inset-bottom) + 16px); display: grid; gap: 12px; }
 .overlay.white { background: #fff; color: #17211f; text-align: center; }
 .overlay.white .code { height: 34vh; }
 .overlay.white .code.square { width: min(84vw, 60vh); height: min(84vw, 60vh); }

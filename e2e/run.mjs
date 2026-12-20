@@ -46,7 +46,9 @@ const wasm = readFileSync('node_modules/zxing-wasm/dist/full/zxing_full.wasm');
 prepareZXingModule({ overrides: { wasmBinary: wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.length) } });
 const ean = (await writeBarcode('4006381333931', { format: 'EAN13', scale: 4 })).svg.replace('<svg', '<svg style="width:600px;height:230px" preserveAspectRatio="none"');
 const business = await photo('business', '<b style="font-size:46px">Иванов Иван Петрович</b><br>Коммерческий директор<br>ООО «Ромашка»<br>+7 (495) 123-45-67<br>ivanov@romashka.ru<br>г. Москва, ул. Ленина, д. 5');
-const loyalty = await photo('loyalty', `<b>Книжный магазин</b><br><br>${ean}`);
+const loyalty = await photo('loyalty', `<b>Карта покупателя</b><br><br>${ean}`);
+const qr = (await writeBarcode('https://example.com/promo', { format: 'QRCode', scale: 4 })).svg.replace('<svg', '<svg style="width:300px;height:300px"');
+const loyaltyFront = await photo('loyalty_front', `<b>Книжный магазин</b><br>${qr}`);
 
 async function open() {
   const ctx = await browser.newContext({ ...phone, locale: 'ru-RU', acceptDownloads: true });
@@ -66,8 +68,9 @@ const setup = async (page, pin) => {
   await page.getByText('Добавьте первую карту').waitFor();
 };
 const shot = (page, n) => page.screenshot({ path: `${OUT}/${n}.png` });
-async function crop(page, { file, corners }, side = 'front') {
-  await page.locator(`input[data-side=${side}]`).last().setInputFiles(file);
+async function crop(page, { file, corners }, choose) {
+  if (choose) await (await choose()).setFiles(file);
+  else await page.locator('input[data-side=front]').last().setInputFiles(file);
   await page.locator('.handle').first().waitFor();
   const box = await page.locator('.photo').boundingBox();
   for (let i = 0; i < 4; i++) {
@@ -118,18 +121,24 @@ try {
   step('визитка обрезана, распознана и сохранена офлайн');
 
   await page.getByRole('button', { name: 'Скидочная', exact: true }).click();
-  await crop(page, loyalty);
+  await crop(page, loyaltyFront);
+  await page.getByText('Теперь оборот').waitFor();
+  await page.waitForTimeout(1500);
+  await shot(page, '8-ask-back');
+  await crop(page, loyalty, async () => (await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Снять оборот' }).click()]))[0]);
   await page.getByText('Найден код EAN-13').waitFor();
   assert.equal(await page.getByLabel('Номер карты').inputValue(), '4006381333931');
   await page.getByLabel('Магазин').fill('Книжный');
+  await shot(page, '9-two-sides');
   await page.getByRole('button', { name: 'Сохранить' }).click();
+  await page.locator('.scan img').nth(1).waitFor();
   await page.getByLabel('Показать код на весь экран').click();
   await page.locator('.overlay .code').waitFor();
   await shot(page, '5-code');
   await page.getByLabel('Закрыть').click();
   await page.getByLabel('Избранное').click();
   await page.getByLabel('Назад').click();
-  step('штрихкод считан и показан');
+  step('две стороны скидочной карты, штрихкод с оборота важнее QR с лицевой');
 
   await page.getByRole('button', { name: 'Документ', exact: true }).click();
   await page.getByLabel('Название').fill('Пропуск в офис');
